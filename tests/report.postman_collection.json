@@ -1,0 +1,39 @@
+{
+  "info": {
+    "name": "GitHub Report Image",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:5000" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": { "method": "GET", "url": "{{base_url}}/healthz" },
+      "event": [
+        { "listen": "test", "script": { "exec": [
+          "pm.test('Process is healthy', () => {",
+          "  pm.response.to.have.status(200);",
+          "  pm.expect(pm.response.text().trim()).to.equal('ok');",
+          "});"
+        ] } }
+      ]
+    },
+    {
+      "name": "Combined contribution, stats and languages report",
+      "request": { "method": "GET", "url": "{{base_url}}/report.png" },
+      "event": [
+        { "listen": "test", "script": { "exec": [
+          "pm.test('A PNG is served', () => {",
+          "  pm.response.to.have.status(200);",
+          "  pm.expect(pm.response.headers.get('Content-Type')).to.equal('image/png');",
+          "  pm.expect(pm.response.stream.slice(0, 8).toString('hex')).to.equal('89504e470d0a1a0a');",
+          "});",
+          "pm.test('Report has the expected canvas dimensions', () => {",
+          "  pm.expect(pm.response.stream.slice(16, 24).toString('hex')).to.equal('000003c000000250');",
+          "});"
+        ] } }
+      ]
+    }
+  ]
+}

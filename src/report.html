@@ -1,0 +1,73 @@
+<style>
+  * { box-sizing: border-box; }
+  .page { width: 960px; height: 592px; padding: 20px; color: #2b2a27; background: #eee9df; font-family: Inter; }
+  .header { height: 58px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px 10px; }
+  .title { font-size: 26px; font-weight: 800; letter-spacing: -0.9px; }
+  .handle { font-size: 14px; color: #4a463f; font-weight: 600; }
+  .card { background: #f8f5ee; border: 2px solid #2b2a27; border-radius: 10px; box-shadow: 4px 4px 0 #3a3833; overflow: hidden; }
+  .banner { height: 38px; border-bottom: 2px solid #2b2a27; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; }
+  .blue { background: #8196f5; }
+  .mint { background: #8be4b6; }
+  .yellow { background: #fadd7c; }
+  .heading { font-size: 16px; font-weight: 800; color: #111111; }
+  .meta { font-size: 11px; font-weight: 700; color: #111111; }
+  .top { width: 916px; height: 220px; }
+  .overview { display: flex; height: 178px; }
+  .summary { width: 252px; flex-shrink: 0; padding: 12px 16px 9px; border-right: 1px solid #c9c2b7; }
+  .big { font-size: 39px; font-weight: 800; letter-spacing: -1.5px; }
+  .caption { color: #4a463f; font-size: 12px; margin-bottom: 12px; }
+  .detail { display: flex; align-items: center; justify-content: space-between; height: 26px; border-top: 1px solid #d4cdc2; font-size: 12px; }
+  .detail strong { font-weight: 750; }
+  .chart { width: 658px; padding: 12px 11px 0 11px; }
+  .plot { position: relative; height: 148px; }
+  .graph { width: 636px; height: 148px; }
+  .axis { position: absolute; color: #4a463f; font-size: 10px; }
+  .bottom { margin-top: 16px; width: 916px; height: 254px; display: flex; gap: 16px; }
+  .stats { width: 338px; flex-shrink: 0; }
+  .stat-body { padding: 0 14px; }
+  .stat-row { height: 40px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #d4cdc2; }
+  .stat-row:last-child { border-bottom: 0; }
+  .stat-name { font-size: 13px; font-weight: 600; color: #4a463f; }
+  .stat-value { font-size: 17px; font-weight: 800; }
+  .languages { width: 562px; }
+  .language-body { padding: 12px 14px; }
+  .bar { display: flex; height: 13px; border: 1px solid #2b2a27; border-radius: 4px; background: #e4ddd0; overflow: hidden; margin-bottom: 11px; }
+  .segment { height: 11px; flex-shrink: 0; }
+  .language-row { display: flex; gap: 24px; height: 25px; }
+  .language { width: 100%; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid #d4cdc2; }
+  .language-row:last-child .language { border-bottom: 0; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; border: 1px solid #2b2a27; flex-shrink: 0; }
+  .language-name { font-size: 12px; font-weight: 650; }
+  .percent { font-size: 12px; color: #4a463f; margin-left: auto; }
+  .empty { font-size: 13px; margin-top: 10px; color: #4a463f; }
+</style>
+<div class="page">
+  <div class="header">
+    <div class="title">{{title}}</div>
+    <div class="handle">{{handle}}</div>
+  </div>
+  <div class="card top">
+    <div class="banner blue">
+      <div class="heading">Contribution graph</div><div class="meta">LAST 12 MONTHS</div>
+    </div>
+    <div class="overview">
+      <div class="summary">
+        <div class="big">{{contributions}}</div><div class="caption">GitHub contributions</div>
+        <div class="detail"><span>Public repositories</span><strong>{{public}}</strong></div>
+        <div class="detail"><span>Private repositories</span><strong>{{private}}</strong></div>
+        <div class="detail"><span>Joined GitHub</span><strong>{{joined}}</strong></div>
+      </div>
+      <div class="chart"><div class="plot"><img class="graph" src="{{graph}}" />{{axes}}</div></div>
+    </div>
+  </div>
+  <div class="bottom">
+    <div class="card stats">
+      <div class="banner mint"><div class="heading">GitHub stats</div></div>
+      <div class="stat-body">{{stats}}</div>
+    </div>
+    <div class="card languages">
+      <div class="banner yellow"><div class="heading">Most used languages</div><div class="meta">{{language_scope}}</div></div>
+      <div class="language-body">{{languages}}</div>
+    </div>
+  </div>
+</div>

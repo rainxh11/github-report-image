@@ -1,0 +1,280 @@
+2-Dimensional Array
+ABNF
+Adblock Filter List
+Adobe Font Metrics
+Altium Designer
+Ant Build System
+Antlers
+ApacheConf
+API Blueprint
+Artistic Style Configuration
+AsciiDoc
+ASN.1
+Astro
+Avro IDL
+BBCode
+BibTeX
+Bikeshed
+BIRD2
+Blade
+Blueprint
+Browserslist
+Bru
+BuildStream
+C-ObjDump
+Cabal Config
+Caddyfile
+Checksums
+CIL
+Closure Templates
+Cloud Firestore Security Rules
+CODEOWNERS
+COLLADA
+CoNLL-U
+Cooklang
+Cpp-ObjDump
+Creole
+crontab
+CSON
+CSS
+CSV
+Cue Sheet
+cURL Config
+Cylc
+D-ObjDump
+D2
+Darcs Patch
+Debian Package Control File
+desktop
+Diff
+dircolors
+DirectX 3D File
+DNS Zone
+Dotenv
+E-mail
+Eagle
+Easybuild
+EBNF
+Ecere Projects
+Ecmarkup
+Edge
+EditorConfig
+Edje Data Collection
+edn
+EJS
+env-spec
+FIGlet Font
+FlatBuffers
+Formatted
+GEDCOM
+Gemfile.lock
+Gemini
+Genero per
+Gerber Image
+Gettext Catalog
+Git Attributes
+Git Commit
+Git Config
+Git Revision List
+Glyph Bitmap Distribution Format
+GN
+Go Checksums
+Go Module
+Go Template
+Go Workspace
+Godot Resource
+Gradle
+Gradle Kotlin DSL
+Graph Modeling Language
+GraphQL
+Graphviz (DOT)
+GtkRC
+Haml
+Handlebars
+HAProxy
+HOCON
+Hosts File
+HTML
+HTML+ECR
+HTML+EEX
+HTML+ERB
+HTML+PHP
+HTML+Razor
+HTTP
+HXML
+iCalendar
+IFC
+Ignore List
+Indent Profile
+INI
+IRC log
+JAR Manifest
+Java Properties
+Jest Snapshot
+Jinja
+JSON
+JSON with Comments
+JSON5
+JSONLD
+Jupyter Notebook
+KDL
+KiCad Layout
+KiCad Legacy Layout
+KiCad Schematic
+Kickstart
+Kit
+Kusto
+kvlang
+Lark
+Latte
+Less
+Linux Kernel Module
+Liquid
+LTspice Symbol
+M3U
+Markdown
+Marko
+Mask
+Maven POM
+mdsvex
+MDX
+Mermaid
+Microsoft Developer Studio Project
+Microsoft Visual Studio Solution
+MiniYAML
+MiniZinc Data
+MTML
+Muse
+Mustache
+nanorc
+NEON
+Nginx
+Ninja
+NL
+NPM Config
+Nunjucks
+OASv2-json
+OASv2-yaml
+OASv3-json
+OASv3-yaml
+ObjDump
+Object Data Instance Notation
+OpenAPI Specification v2
+OpenAPI Specification v3
+OpenStep Property List
+OpenType Feature File
+Option List
+Org
+Pic
+Pickle
+Pip Requirements
+pkg-config
+PlantUML
+Pod
+Pod 6
+PostCSS
+PostScript
+Prisma
+Proguard
+Protocol Buffer
+Protocol Buffer Text Format
+Public Key
+Pug
+Pure Data
+Python traceback
+Quartus Simulation IP
+RAML
+Raw token data
+RBS
+RDoc
+Readline Config
+Record Jar
+Redirect Rules
+Regular Expression
+reStructuredText
+Rich Text Format
+Riot
+RMarkdown
+Robots Exclusion Rules
+Roff
+Roff Manpage
+RON
+ROS Interface
+RPM Spec
+RUNOFF
+Sass
+Scaml
+SCSS
+SELinux Policy
+ShellCheck Config
+Silverstripe Templates
+Simple File Verification
+Slim
+Slint
+Soong
+SPARQL
+SpiceDB Schema
+Spline Font Database
+SQL
+SRecode Template
+SSH Config
+STAR
+STEP
+STL
+STON
+StringTemplate
+Stylus
+SubRip Text
+SugarSS
+Survex data
+Svelte
+SVG
+Sweave
+Tea
+templ
+Terraform Template
+TeX
+Texinfo
+Text
+TextGrid
+Textile
+TextMate Properties
+TMDL
+TOML
+Tor Config
+Tree-sitter Query
+TSPLIB data
+TSV
+Turtle
+Twig
+Type Language
+Unity3D Asset
+Valve Data Format
+vCard
+Velocity Template Language
+Vento
+Vespa Schema Definition
+Vim Help File
+Vim Snippet
+Vue
+Wavefront Material
+Wavefront Object
+Web Ontology Language
+WebAssembly Interface Type
+WebVTT
+Wget Config
+Wikitext
+Win32 Message File
+Windows Registry Entries
+World of Warcraft Addon Data
+X BitMap
+X Font Directory Index
+X PixMap
+XCompose
+XML
+XML Property List
+XPages
+YAML
+YANG
+YASnippet
+Zmodel

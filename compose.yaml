@@ -1,0 +1,20 @@
+services:
+  github-report:
+    image: rainxh11/github-report-image:0.1.0
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      # Classic GitHub PAT with repo and read:user. Supply it through an untracked .env file or the shell.
+      GITHUB_TOKEN: ${GITHUB_TOKEN:?Set GITHUB_TOKEN}
+      # GitHub login for all personally owned repositories, or login/repository for one.
+      GITHUB_REPO: ${GITHUB_REPO:-rainxh11}
+      # Comma-separated GitHub language names. Defaults to filtering markup, styles, prose and data.
+      # Set to an empty value to disable filtering. Set to "default,Rust" to add Rust to the defaults.
+      EXCLUDED_LANGUAGES: ${EXCLUDED_LANGUAGES-default}
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:5000/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
