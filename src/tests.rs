@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use axum::{Json, http::HeaderMap, routing::post};
 use serde_json::{Value, json};
@@ -29,7 +29,13 @@ async fn paginates_private_languages_and_serves_cached_png() {
     assert_eq!(data.languages.len(), 12);
     assert_eq!(data.languages[0], ("Rust".into(), 65.0));
 
-    let app = serve(router(github, Arc::new(Renderer::new().unwrap()))).await;
+    let app = serve(router(
+        github,
+        Arc::new(Renderer::new().unwrap()),
+        DEFAULT_CACHE_TTL,
+        false,
+    ))
+    .await;
     let client = reqwest::Client::new();
     let health = client.get(format!("{app}/healthz")).send().await.unwrap();
     assert_eq!(health.text().await.unwrap(), "ok\n");
@@ -143,7 +149,13 @@ async fn unavailable_upstream_keeps_liveness_and_throttles_retries() {
     let github = GitHub::new("test-secret", "octo-example", "")
         .unwrap()
         .with_test_endpoint(serve(mock).await);
-    let app = serve(router(github, Arc::new(Renderer::new().unwrap()))).await;
+    let app = serve(router(
+        github,
+        Arc::new(Renderer::new().unwrap()),
+        DEFAULT_CACHE_TTL,
+        false,
+    ))
+    .await;
     let client = reqwest::Client::new();
     for _ in 0..2 {
         let response = client
@@ -165,4 +177,67 @@ async fn unavailable_upstream_keeps_liveness_and_throttles_retries() {
         200
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn configured_ttl_expires_and_concurrent_requests_share_one_refresh() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let unavailable = Arc::new(AtomicBool::new(false));
+    let mock = Router::new()
+        .route(
+            "/",
+            post(
+                |State((calls, unavailable)): State<(Arc<AtomicUsize>, Arc<AtomicBool>)>,
+                 headers,
+                 request| async move {
+                    if unavailable.load(Ordering::SeqCst) {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        return StatusCode::TOO_MANY_REQUESTS.into_response();
+                    }
+                    github_fixture(State(calls), headers, request)
+                        .await
+                        .into_response()
+                },
+            ),
+        )
+        .with_state((calls.clone(), unavailable.clone()));
+    let github = GitHub::new("test-secret", "octo-example", "")
+        .unwrap()
+        .with_test_endpoint(serve(mock).await);
+    let ttl = parse_cache_ttl("1").unwrap();
+    let app = serve(router(
+        github,
+        Arc::new(Renderer::new().unwrap()),
+        ttl,
+        false,
+    ))
+    .await;
+    let client = reqwest::Client::new();
+    let request = || client.get(format!("{app}/report.png")).send();
+
+    let cold = request().await.unwrap();
+    assert_eq!(cold.status(), 200);
+    assert_eq!(cold.headers()[header::CACHE_CONTROL], "public, max-age=1");
+    let initial = cold.bytes().await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    assert_eq!(request().await.unwrap().bytes().await.unwrap(), initial);
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+
+    tokio::time::sleep(ttl).await;
+    let (first, second) = tokio::join!(request(), request());
+    for response in [first.unwrap(), second.unwrap()] {
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.bytes().await.unwrap(), initial);
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 8);
+
+    unavailable.store(true, Ordering::SeqCst);
+    tokio::time::sleep(ttl).await;
+    for _ in 0..2 {
+        let stale = request().await.unwrap();
+        assert_eq!(stale.status(), 200);
+        assert_eq!(stale.headers()[header::CACHE_CONTROL], "public, max-age=60");
+        assert_eq!(stale.bytes().await.unwrap(), initial);
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 9);
 }

@@ -29,9 +29,9 @@ To host with a reverse proxy, run `docker compose -f compose.coolify.yaml up -d`
 ## Run with Docker
 
 ```sh
-docker pull rainxh11/github-report-image:0.1.0
+docker pull rainxh11/github-report-image:0.2.0
 docker run -d --name github-report --restart unless-stopped \
-  --env-file .env -p 5000:5000 rainxh11/github-report-image:0.1.0
+  --env-file .env -p 5000:5000 rainxh11/github-report-image:0.2.0
 ```
 
 The Alpine container runs as an unprivileged user and includes curl for its health check. Use `GITHUB_TOKEN_FILE` to supply the PAT as a runtime secret mounted at a readable path. If both token variables are set, the file takes precedence.
@@ -42,6 +42,8 @@ The Alpine container runs as an unprivileged user and includes curl for its heal
 | `GITHUB_TOKEN_FILE` | Optional path to a mounted file containing the PAT. |
 | `GITHUB_REPO` | Use your login for all personally owned public and private repositories visible to the PAT. Use `login/repository` to narrow the repository count, stars and languages to one repository. Account activity and other stats still describe the profile. Compose defaults to `rainxh11`. |
 | `EXCLUDED_LANGUAGES` | Case-insensitive, comma-separated GitHub language names. `default` filters styling, markup, data and prose using the bundled [GitHub Linguist classification](https://github.com/github-linguist/linguist/blob/main/lib/linguist/languages.yml). `default,Rust` also excludes Rust. `CSS,HTML` replaces the default list and an empty value disables the filter. |
+| `CACHE_TTL_SECONDS` | Positive whole seconds before the server refreshes the rendered PNG. Default `900` (15 minutes). |
+| `NO_COLOR` | Set a non-empty value such as `1` for plain-text request logs. |
 
 The language card sums GitHub Linguist byte counts for owned non-fork repositories by default. Language percentages use all bytes that survive filtering. If more than 12 languages survive, the unlabeled part of the bar represents the remaining languages. Repository and star counts include owned forks. The contribution graph uses GitHub’s rolling one-year calendar, aggregated by week.
 
@@ -51,14 +53,16 @@ The language card sums GitHub Linguist byte counts for owned non-fork repositori
 ![GitHub contribution graph, stats, and languages](https://report.example.com/report.png)
 ```
 
-Both `/` and `/report.png` serve the PNG. The server refreshes the image on demand after 15 minutes and can serve a previous render for up to 24 hours if GitHub is unavailable. Without a usable cached image, the image endpoint returns HTTP 503 and a retry interval. `/healthz` checks whether Axum is running without calling GitHub.
+Both `/` and `/report.png` share one rendered PNG in a [Mini Moka](https://docs.rs/mini-moka/latest/mini_moka/) in-memory cache. After the configured TTL, the next image request fetches fresh GitHub data and renders the PNG. Concurrent requests share the refresh. If it fails, the server can serve the previous render for up to 24 hours from when it was generated and waits 60 seconds before retrying GitHub. Without a usable cached image, the image endpoint returns HTTP 503 and a retry interval. `/healthz` checks whether Axum is running without calling GitHub.
+
+Request logs appear in `docker compose logs -f github-report` or `docker logs -f github-report`. Each line includes a UTC timestamp, method, path, status, and elapsed time, with ANSI colors enabled by default. Query strings, headers, and bodies are omitted.
 
 ## Build and test on Linux Docker
 
 ```sh
 docker build --target test .
-docker build -t rainxh11/github-report-image:0.1.0 .
-docker run --rm rainxh11/github-report-image:0.1.0 demo > docs/report-preview.png
+docker build -t rainxh11/github-report-image:0.2.0 .
+docker run --rm rainxh11/github-report-image:0.2.0 demo > docs/report-preview.png
 ```
 
 The Docker test target exercises the HTTP routes against simulated GitHub responses, including private repositories, pagination, cache reuse, and rate-limit errors. The [Postman collection](tests/report.postman_collection.json) checks a running instance’s health and PNG response.
