@@ -1,7 +1,8 @@
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::{Json, http::HeaderMap, routing::post};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use super::*;
 
@@ -30,9 +31,11 @@ async fn paginates_private_languages_and_serves_cached_png() {
     assert_eq!(data.languages[0], ("Rust".into(), 65.0));
 
     let app = serve(router(
-        github,
-        Arc::new(Renderer::new().unwrap()),
-        DEFAULT_CACHE_TTL,
+        new_app(
+            github,
+            Arc::new(Renderer::new().unwrap()),
+            DEFAULT_CACHE_TTL,
+        ),
         false,
     ))
     .await;
@@ -40,14 +43,16 @@ async fn paginates_private_languages_and_serves_cached_png() {
     let health = client.get(format!("{app}/healthz")).send().await.unwrap();
     assert_eq!(health.text().await.unwrap(), "ok\n");
     let mut images = Vec::new();
+    let mut tags = Vec::new();
     for path in ["/report.png", "/"] {
         let image = client.get(format!("{app}{path}")).send().await.unwrap();
         assert_eq!(image.status(), 200);
         assert_eq!(image.headers()[header::CONTENT_TYPE], "image/png");
         assert_eq!(
             image.headers()[header::CACHE_CONTROL],
-            "public, max-age=300"
+            "public, max-age=3600"
         );
+        tags.push(image.headers()[header::ETAG].clone());
         let bytes = image.bytes().await.unwrap();
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()), 960);
@@ -55,6 +60,36 @@ async fn paginates_private_languages_and_serves_cached_png() {
         images.push(bytes);
     }
     assert_eq!(images[0], images[1]);
+    assert_eq!(tags[0], tags[1]);
+    let tag = tags[0].to_str().unwrap();
+    assert!(tag.starts_with('"') && tag.ends_with('"'));
+    for (method, validator) in [
+        (reqwest::Method::GET, tag.to_owned()),
+        (reqwest::Method::GET, format!("\"other\", W/{tag}")),
+        (reqwest::Method::HEAD, "*".into()),
+    ] {
+        let response = client
+            .request(method, format!("{app}/report.png"))
+            .header(header::IF_NONE_MATCH, validator)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 304);
+        assert_eq!(response.headers()[header::ETAG], tags[0]);
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "public, max-age=3600"
+        );
+        assert!(response.bytes().await.unwrap().is_empty());
+    }
+    let response = client
+        .get(format!("{app}/report.png"))
+        .header(header::IF_NONE_MATCH, "\"other\"")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.bytes().await.unwrap(), images[0]);
     let mut reader = png::Decoder::new(std::io::Cursor::new(&images[0]))
         .read_info()
         .unwrap();
@@ -150,9 +185,11 @@ async fn unavailable_upstream_keeps_liveness_and_throttles_retries() {
         .unwrap()
         .with_test_endpoint(serve(mock).await);
     let app = serve(router(
-        github,
-        Arc::new(Renderer::new().unwrap()),
-        DEFAULT_CACHE_TTL,
+        new_app(
+            github,
+            Arc::new(Renderer::new().unwrap()),
+            DEFAULT_CACHE_TTL,
+        ),
         false,
     ))
     .await;
@@ -180,19 +217,24 @@ async fn unavailable_upstream_keeps_liveness_and_throttles_retries() {
 }
 
 #[tokio::test]
-async fn configured_ttl_expires_and_concurrent_requests_share_one_refresh() {
+async fn background_refresh_serves_stale_png_without_waiting_for_github() {
     let calls = Arc::new(AtomicUsize::new(0));
-    let unavailable = Arc::new(AtomicBool::new(false));
+    let refresh_started = Arc::new(Notify::new());
+    let finish_refresh = Arc::new(Notify::new());
     let mock = Router::new()
         .route(
             "/",
             post(
-                |State((calls, unavailable)): State<(Arc<AtomicUsize>, Arc<AtomicBool>)>,
+                |State((calls, refresh_started, finish_refresh)): State<(
+                    Arc<AtomicUsize>,
+                    Arc<Notify>,
+                    Arc<Notify>,
+                )>,
                  headers,
                  request| async move {
-                    if unavailable.load(Ordering::SeqCst) {
-                        calls.fetch_add(1, Ordering::SeqCst);
-                        return StatusCode::TOO_MANY_REQUESTS.into_response();
+                    if calls.load(Ordering::SeqCst) == 4 {
+                        refresh_started.notify_one();
+                        finish_refresh.notified().await;
                     }
                     github_fixture(State(calls), headers, request)
                         .await
@@ -200,44 +242,61 @@ async fn configured_ttl_expires_and_concurrent_requests_share_one_refresh() {
                 },
             ),
         )
-        .with_state((calls.clone(), unavailable.clone()));
+        .with_state((
+            calls.clone(),
+            refresh_started.clone(),
+            finish_refresh.clone(),
+        ));
     let github = GitHub::new("test-secret", "octo-example", "")
         .unwrap()
         .with_test_endpoint(serve(mock).await);
     let ttl = parse_cache_ttl("1").unwrap();
-    let app = serve(router(
-        github,
-        Arc::new(Renderer::new().unwrap()),
-        ttl,
-        false,
-    ))
-    .await;
-    let client = reqwest::Client::new();
+    let state = new_app(github, Arc::new(Renderer::new().unwrap()), ttl);
+    let app = serve(router(state.clone(), false)).await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(1))
+        .build()
+        .unwrap();
     let request = || client.get(format!("{app}/report.png")).send();
 
+    let readiness = || client.get(format!("{app}/readyz")).send();
+    assert_eq!(readiness().await.unwrap().status(), 503);
+    tokio::spawn(refresh_loop(state.clone()));
     let cold = request().await.unwrap();
     assert_eq!(cold.status(), 200);
     assert_eq!(cold.headers()[header::CACHE_CONTROL], "public, max-age=1");
+    let tag = cold.headers()[header::ETAG].clone();
     let initial = cold.bytes().await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 4);
     assert_eq!(request().await.unwrap().bytes().await.unwrap(), initial);
     assert_eq!(calls.load(Ordering::SeqCst), 4);
+    assert_eq!(readiness().await.unwrap().status(), 200);
 
-    tokio::time::sleep(ttl).await;
-    let (first, second) = tokio::join!(request(), request());
-    for response in [first.unwrap(), second.unwrap()] {
-        assert_eq!(response.status(), 200);
-        assert_eq!(response.bytes().await.unwrap(), initial);
-    }
+    tokio::time::timeout(Duration::from_secs(5), refresh_started.notified())
+        .await
+        .unwrap();
+    let conditional = client
+        .get(format!("{app}/"))
+        .header(header::IF_NONE_MATCH, tag.clone());
+    let (plain, conditional) = tokio::join!(request(), conditional.send());
+    let plain = plain.unwrap();
+    assert_eq!(plain.status(), 200);
+    assert_eq!(plain.headers()[header::CACHE_CONTROL], "public, max-age=60");
+    assert_eq!(plain.bytes().await.unwrap(), initial);
+    let conditional = conditional.unwrap();
+    assert_eq!(conditional.status(), 304);
+    assert_eq!(conditional.headers()[header::ETAG], tag);
+    assert!(conditional.bytes().await.unwrap().is_empty());
+    assert_eq!(readiness().await.unwrap().status(), 200);
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+
+    finish_refresh.notify_one();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while state.fresh.get(&()).is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 8);
-
-    unavailable.store(true, Ordering::SeqCst);
-    tokio::time::sleep(ttl).await;
-    for _ in 0..2 {
-        let stale = request().await.unwrap();
-        assert_eq!(stale.status(), 200);
-        assert_eq!(stale.headers()[header::CACHE_CONTROL], "public, max-age=60");
-        assert_eq!(stale.bytes().await.unwrap(), initial);
-    }
-    assert_eq!(calls.load(Ordering::SeqCst), 9);
 }

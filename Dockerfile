@@ -26,6 +26,6 @@ COPY --from=release /out/github-report-image /usr/local/bin/github-report-image
 COPY assets/Inter-OFL.txt assets/Linguist-LICENSE.txt /usr/share/licenses/github-report-image/
 USER report
 EXPOSE 5000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD curl --fail --silent --show-error http://127.0.0.1:5000/healthz || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD curl --fail --silent --show-error http://127.0.0.1:5000/readyz || exit 1
 ENTRYPOINT ["github-report-image"]

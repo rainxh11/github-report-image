@@ -15,27 +15,36 @@ use axum::{
     Router,
     body::Bytes,
     extract::{Request, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use github::GitHub;
+use headers::{ETag, HeaderMapExt, IfNoneMatch};
 use mini_moka::sync::Cache;
 use render::Renderer;
 use tokio::{net::TcpListener, sync::Mutex};
 
-const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(900);
+const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(3_600);
 const STALE_LIMIT: Duration = Duration::from_secs(86_400);
 const RETRY_DELAY: Duration = Duration::from_secs(60);
 
 struct App {
     github: GitHub,
     renderer: Arc<Renderer>,
-    fresh: Cache<(), Bytes>,
-    stale: Cache<(), Bytes>,
+    fresh: Cache<(), CachedPng>,
+    stale: Cache<(), CachedPng>,
     refresh_failure: Mutex<Option<Instant>>,
-    cache_control: HeaderValue,
+    cache_ttl: Duration,
+}
+
+#[derive(Clone)]
+struct CachedPng {
+    bytes: Bytes,
+    etag: ETag,
+    generated_at: Instant,
 }
 
 #[tokio::main]
@@ -59,18 +68,18 @@ async fn main() -> Result<()> {
         Err(error) => return Err(error).context("reading CACHE_TTL_SECONDS"),
     };
     let color_logs = env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
-    let app = router(
+    let app = new_app(
         GitHub::new(&token, target.trim(), &excludes)?,
         renderer,
         cache_ttl,
-        color_logs,
     );
     let listener = TcpListener::bind("0.0.0.0:5000").await?;
     eprintln!(
         "Listening on port 5000 (report cache TTL: {}s)",
         cache_ttl.as_secs()
     );
-    axum::serve(listener, app)
+    tokio::spawn(refresh_loop(app.clone()));
+    axum::serve(listener, router(app, color_logs))
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())
@@ -98,36 +107,33 @@ fn parse_cache_ttl(value: &str) -> Result<Duration> {
     Ok(Duration::from_secs(seconds))
 }
 
-fn router(
-    github: GitHub,
-    renderer: Arc<Renderer>,
-    cache_ttl: Duration,
-    color_logs: bool,
-) -> Router {
-    let cache_control =
-        HeaderValue::from_str(&format!("public, max-age={}", cache_ttl.as_secs().min(300)))
-            .expect("numeric duration is a valid header value");
+fn new_app(github: GitHub, renderer: Arc<Renderer>, cache_ttl: Duration) -> Arc<App> {
+    Arc::new(App {
+        github,
+        renderer,
+        fresh: Cache::builder()
+            .max_capacity(1)
+            .time_to_live(cache_ttl)
+            .build(),
+        stale: Cache::builder()
+            .max_capacity(1)
+            .time_to_live(STALE_LIMIT)
+            .build(),
+        refresh_failure: Mutex::default(),
+        cache_ttl,
+    })
+}
+
+fn router(app: Arc<App>, color_logs: bool) -> Router {
     Router::new()
         .route("/", get(report))
         .route("/report.png", get(report))
         .route("/healthz", get(|| async { "ok\n" }))
+        .route("/readyz", get(ready))
         .layer(middleware::from_fn(move |request, next| {
             log_request(request, next, color_logs)
         }))
-        .with_state(Arc::new(App {
-            github,
-            renderer,
-            fresh: Cache::builder()
-                .max_capacity(1)
-                .time_to_live(cache_ttl)
-                .build(),
-            stale: Cache::builder()
-                .max_capacity(1)
-                .time_to_live(STALE_LIMIT)
-                .build(),
-            refresh_failure: Mutex::default(),
-            cache_control,
-        }))
+        .with_state(app)
 }
 
 async fn log_request(request: Request, next: Next, color: bool) -> Response {
@@ -160,31 +166,17 @@ async fn log_request(request: Request, next: Next, color: bool) -> Response {
     response
 }
 
-async fn report(State(app): State<Arc<App>>) -> Response {
-    if let Some(bytes) = app.fresh.get(&()) {
-        return png(bytes, app.cache_control.clone());
+async fn report(State(app): State<Arc<App>>, request_headers: HeaderMap) -> Response {
+    let condition = request_headers.typed_get::<IfNoneMatch>();
+    if let Some(image) = app.fresh.get(&()) {
+        return image.fresh_response(condition.as_ref(), app.cache_ttl);
     }
-    let mut failure = app.refresh_failure.lock().await;
-    // Another request may have refreshed the report while we waited.
-    if let Some(bytes) = app.fresh.get(&()) {
-        return png(bytes, app.cache_control.clone());
+    if let Some(image) = app.stale.get(&()) {
+        return image.response(condition.as_ref(), 60);
     }
-    if failure.is_none_or(|time| time.elapsed() >= RETRY_DELAY) {
-        match refresh(&app).await {
-            Ok(bytes) => {
-                app.stale.insert((), bytes.clone());
-                app.fresh.insert((), bytes.clone());
-                *failure = None;
-                return png(bytes, app.cache_control.clone());
-            }
-            Err(error) => {
-                eprintln!("Report refresh failed: {error:#}");
-                *failure = Some(Instant::now());
-            }
-        }
-    }
-    if let Some(bytes) = app.stale.get(&()) {
-        return png(bytes, HeaderValue::from_static("public, max-age=60"));
+    refresh_if_due(&app).await;
+    if let Some(image) = app.fresh.get(&()) {
+        return image.fresh_response(condition.as_ref(), app.cache_ttl);
     }
     (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -197,29 +189,96 @@ async fn report(State(app): State<Arc<App>>) -> Response {
         .into_response()
 }
 
-async fn refresh(app: &App) -> Result<Bytes> {
+async fn ready(State(app): State<Arc<App>>) -> StatusCode {
+    if app.fresh.get(&()).is_some() || app.stale.get(&()).is_some() {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+}
+
+async fn refresh_loop(app: Arc<App>) {
+    loop {
+        let delay = refresh_if_due(&app).await;
+        tokio::time::sleep(delay.max(Duration::from_millis(1))).await;
+    }
+}
+
+async fn refresh_if_due(app: &App) -> Duration {
+    let mut failure = app.refresh_failure.lock().await;
+    if let Some(image) = app.fresh.get(&()) {
+        return app.cache_ttl.saturating_sub(image.generated_at.elapsed());
+    }
+    if let Some(failed_at) = *failure {
+        let retry_in = RETRY_DELAY.saturating_sub(failed_at.elapsed());
+        if !retry_in.is_zero() {
+            return retry_in;
+        }
+    }
+    match refresh(app).await {
+        Ok(image) => {
+            app.stale.insert((), image.clone());
+            app.fresh.insert((), image);
+            *failure = None;
+            app.cache_ttl
+        }
+        Err(error) => {
+            eprintln!("Report refresh failed: {error:#}");
+            *failure = Some(Instant::now());
+            RETRY_DELAY
+        }
+    }
+}
+
+async fn refresh(app: &App) -> Result<CachedPng> {
     let report = tokio::time::timeout(Duration::from_secs(55), app.github.report())
         .await
         .context("GitHub report request timed out")??;
     let renderer = app.renderer.clone();
     let bytes = tokio::task::spawn_blocking(move || renderer.png(&report)).await??;
     eprintln!("GitHub report refreshed");
-    Ok(Bytes::from(bytes))
+    let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+    let etag = format!("\"{}\"", URL_SAFE_NO_PAD.encode(digest.as_ref()))
+        .parse()
+        .expect("quoted base64url digest is a valid ETag");
+    Ok(CachedPng {
+        bytes: Bytes::from(bytes),
+        etag,
+        generated_at: Instant::now(),
+    })
 }
 
-fn png(bytes: Bytes, cache_control: HeaderValue) -> Response {
-    (
-        [
-            (header::CONTENT_TYPE, HeaderValue::from_static("image/png")),
-            (header::CACHE_CONTROL, cache_control),
-            (
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            ),
-        ],
-        bytes,
-    )
-        .into_response()
+impl CachedPng {
+    fn fresh_response(self, condition: Option<&IfNoneMatch>, ttl: Duration) -> Response {
+        let max_age = ttl
+            .as_secs()
+            .saturating_sub(self.generated_at.elapsed().as_secs());
+        self.response(condition, max_age)
+    }
+
+    fn response(self, condition: Option<&IfNoneMatch>, max_age: u64) -> Response {
+        let mut response =
+            if condition.is_some_and(|condition| !condition.precondition_passes(&self.etag)) {
+                StatusCode::NOT_MODIFIED.into_response()
+            } else {
+                (
+                    [
+                        (header::CONTENT_TYPE, "image/png"),
+                        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                    ],
+                    self.bytes,
+                )
+                    .into_response()
+            };
+        let headers = response.headers_mut();
+        headers.typed_insert(self.etag);
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_str(&format!("public, max-age={max_age}"))
+                .expect("numeric duration is a valid header value"),
+        );
+        response
+    }
 }
 
 async fn shutdown() {

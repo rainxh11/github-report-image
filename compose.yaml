@@ -1,6 +1,6 @@
 services:
   github-report:
-    image: rainxh11/github-report-image:0.2.0
+    image: rainxh11/github-report-image:0.2.2
     restart: unless-stopped
     ports:
       - "5000:5000"
@@ -12,13 +12,13 @@ services:
       # Comma-separated GitHub language names. Defaults to filtering markup, styles, prose and data.
       # Set to an empty value to disable filtering. Set to "default,Rust" to add Rust to the defaults.
       EXCLUDED_LANGUAGES: ${EXCLUDED_LANGUAGES-default}
-      # Seconds before the cached report is refreshed. The default is 15 minutes.
-      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-900}
+      # Seconds before the next GitHub fetch and PNG render. Defaults to one hour.
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-3600}
       # Set to a non-empty value (for example, 1) to turn off ANSI request log colors.
       NO_COLOR: ${NO_COLOR-}
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:5000/healthz"]
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:5000/readyz"]
       interval: 30s
       timeout: 5s
-      start_period: 5s
+      start_period: 30s
       retries: 3
